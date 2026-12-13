@@ -1,6 +1,6 @@
 # Playback GPU and CPU load (2026-12-13)
 
-Status: ACTIVE
+Status: COMPLETE
 
 ## Problem
 
@@ -69,6 +69,6 @@ dragging), and the static SVG grain (no per-frame cost measured).
 | Stage | Status | Evidence |
 | --- | --- | --- |
 | 1 Source | COMPLETE | Window presentation IPC in `src/main/index.ts`, `src/preload/browser.ts`, `src/renderer/store/window-presentation.store.ts`, subscribed in `use-mini-player.ts`; vinyl in `vinyl-artwork.{tsx,module.css}`, `mini-player.{tsx,module.css}`, `full-screen-player-image.tsx`; visualizers in `use-is-local-visualizer-surface-visible.ts`, Butterchurn and AudioMotion; lyrics in both synchronized lyrics views; LidaClips ambient; MPV engine; text scrolling; waveform |
-| 2 Validation and release | ACTIVE | |
+| 2 Validation and release | COMPLETE | Pipeline ticket 465ddc669c9c0cc8618090d60f07712a: tsc node/web, eslint, stylelint, secrets, electron-vite, remote build, electron-builder, latest.yml normalize, "Validated 3 latest.yml artifact references and 12 dist entries" all exit 0. Its gate run failed `visualizer-instance-lifecycle.test.mjs` (fixture lacked the new presentation hook); fixture extended to also assert the analyzer stops while hidden and returns; rerun ticket f5a0c77803dc8811534d62e090aede6e: 28 test files "fail 0" up to the expected corepack stop. Release commit 4d015148b, tag v1.15.1-ba.47, Latest, published 2026-12-13T18:10:14Z, 9 asset digests equal local sha256 (x64 installer 1d79d8c647d8f1fc53d1e51f4cfeee16b1a119a73ad90eb72902263350e68fd9). Independent download of the latest x64 installer: same sha; app.asar, Feishin.exe, app-update.yml, ffmpeg.dll identical to dist/win-unpacked; FileVersion 1.15.1-ba.47, CompanyName Darkaxt, Electron 43.8.7; asar contains `steps(240` and `window-presentation`. CI run 49145020880 success. GPU figures come from the harness copy of the turntable (variant "stepped 30 fps, no ancestor filter" = shipped CSS); the installed app's own GPU share was not measured. |
 
 Blockers: 0. Tracked deferrals: 0.
