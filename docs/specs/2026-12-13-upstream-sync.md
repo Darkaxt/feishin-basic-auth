@@ -15,6 +15,12 @@ Authority: the weekly Reframe task `feishin-upstream-sync-release-weekly` and th
 
 | Stage | Status | Acceptance |
 | --- | --- | --- |
-| S1 Integration | ACTIVE | Clean merge touching only `src/main/features/linux/mpris.ts`; no dependency change. |
-| S2 Verification | PENDING | Gate, types, lint, secrets, builds. |
+| S1 Integration | COMPLETE | Clean merge `b490fa5ba` touching only `src/main/features/linux/mpris.ts`; no dependency change. |
+| S2 Verification | ACTIVE | See below. |
 | S3 Delivery | PENDING | Published, verified independently, scratch cleaned. |
+
+## Verification
+
+- The upstream change replaces every character outside `[A-Za-z0-9_]` in the MPRIS track object path (previously only the first `-` was removed). `src/main/features/linux/mpris.ts` loads only on Linux; no Windows path or fork invariant is touched.
+- Release gate: all 28 test groups pass up to the expected corepack stop; node and web `tsc`, ESLint, Stylelint and the secret scan pass when run directly. All runs went through the Coordinator pipeline gate.
+- Main-process Linux-only change with no dependency or layout change, so no rendered UI check is required.
