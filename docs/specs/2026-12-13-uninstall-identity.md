@@ -22,8 +22,15 @@ Authority: the owner's 2026-12-13 report, "why the fuck is my feishing disconnec
 | --- | --- | --- |
 | S1 Local repair | COMPLETE | Upstream uninstalled silently (exit 0); `%APPDATA%\feishin` and `%LOCALAPPDATA%\feishin-updater` removed through transactional-cleanup (196 MB); Start Menu `Feishin.lnk` targets `Programs\Feishin BasicAuth\Feishin.exe`; the uninstall entry's Publisher was set to "Darkaxt" and `winget list --name Feishin` now shows it as `ARP\User\X64\0dadfe7c-...` with no available update. The fork started, signed in to its Navidrome server and downloaded ba.45 through the in-app updater; the owner restarted to update at 18:02 and the installed FileVersion is 1.15.1-ba.45. |
 | S2 Fork change | COMPLETE | `package.json` author Darkaxt, test in `scripts/tests/fork-updater.test.mjs`, invariant in `docs/fork-maintenance.md`. |
-| S3 Delivery | ACTIVE | ba.46 published and verified. |
+| S3 Delivery | COMPLETE | ba.46 published and verified; see Delivery. |
 
 ## Verification
 
 - Release gate: all 28 test groups pass (including the new publisher test) up to the expected corepack stop; node and web `tsc`, ESLint, Stylelint and the secret scan pass. All through the Coordinator pipeline gate.
+- Disc image report (same day): the mini-player's record showed Navidrome's own "no cover" placeholder (blue vinyl, "navidrome" label) for Mike Oldfield, "Let There Be Light". The server returned it, so the client is not at fault. Reported to the Music Backend thread.
+
+## Delivery
+
+- Commit `891c1891d`, tag `v1.15.1-ba.46`, published 2026-12-13T17:22:36Z as Latest with nine assets; all published digests match the local candidate. CI "Push on development" passed.
+- Independent check: the x64 installer from `releases/latest` has SHA-256 `a8be8f1503683c08e93ff81ff7b0ee2048eefdb5553537ed6797fc60b881a61c`. Its `app.asar`, `Feishin.exe`, `app-update.yml` (Darkaxt/feishin-basic-auth, cache `feishin-basic-auth-updater`) and `ffmpeg.dll` are byte-identical to `dist/win-unpacked`; FileVersion 1.15.1-ba.46, CompanyName Darkaxt, Electron 43.8.7. The NSIS script is compressed inside the installer, so the registry Publisher it writes is confirmed only after the in-app update installs it.
+- Scratch (1.07 GB) and `dist`/`out` (2.66 GB) removed through transactional-cleanup.
