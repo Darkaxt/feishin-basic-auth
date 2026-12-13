@@ -1,6 +1,6 @@
 {
     "name": "feishin-basic-auth",
-    "version": "1.15.1-ba.45",
+    "version": "1.15.1-ba.46",
     "description": "A modern self-hosted music player.",
     "keywords": [
         "subsonic",
@@ -15,9 +15,9 @@
     },
     "license": "GPL-3.0",
     "author": {
-        "name": "jeffvli",
+        "name": "Darkaxt",
         "email": "feishin@users.noreply.github.com",
-        "url": "https://github.com/jeffvli/"
+        "url": "https://github.com/Darkaxt/feishin-basic-auth"
     },
     "main": "./out/main/index.js",
     "scripts": {

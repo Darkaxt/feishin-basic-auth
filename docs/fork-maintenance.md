@@ -19,6 +19,9 @@ invariants if upstream moves code around.
 - Use URL credentials only as an MPV/direct external media fallback, and only after reading the
   password from `safeStorage`.
 - Point package identity, app id, and updater metadata at `Darkaxt/feishin-basic-auth`.
+- Keep `author.name: Darkaxt`: it is the Publisher of the Windows uninstall entry. With "Feishin"
+  by "jeffvli", winget matched the fork to `jeffvli.Feishin` and package updaters installed upstream
+  Feishin beside it; "Feishin" by "Darkaxt" is not matched. The public name stays "Feishin".
 - The in-app updater follows only the fork's GitHub "latest" release, with `allowPrerelease`
   off so `-ba.N` tags resolve. Keep upstream's alpha (S3 nightly) and beta channels and the
   release-channel picker out: they would replace the fork with upstream builds. When an upstream

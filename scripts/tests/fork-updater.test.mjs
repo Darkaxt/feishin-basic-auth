@@ -119,6 +119,14 @@ test('the fork never updates from upstream channels', () => {
     assert.match(read('electron-builder.yml'), /owner: Darkaxt\s+repo: feishin-basic-auth/u);
 });
 
+test('the Windows uninstall entry cannot be mistaken for upstream Feishin', () => {
+    // winget matched DisplayName "Feishin" + Publisher "jeffvli" to jeffvli.Feishin, so package
+    // updaters "upgraded" the fork by installing upstream Feishin beside it (2026-11-28).
+    // The public name stays "Feishin"; a fork publisher is enough for winget to keep them apart.
+    const packageJson = JSON.parse(read('package.json'));
+    assert.equal(packageJson.author.name, 'Darkaxt');
+});
+
 test('renderer update checks and release notes target the fork', () => {
     const githubReleasesSource = read('src/renderer/hooks/use-github-releases.ts');
     const releaseNotesSource = read('src/renderer/release-notes-modal.tsx');
