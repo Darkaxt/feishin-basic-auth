@@ -1,3 +1,4 @@
+import clsx from 'clsx';
 import formatDuration from 'format-duration';
 import { type CSSProperties, memo, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -78,6 +79,7 @@ export const MiniPlayer = () => {
     });
     const duration = (song?.duration ?? 0) / 1000;
     const paused = status !== PlayerStatus.PLAYING;
+    const censored = blurExplicitImages && song?.explicitStatus === ExplicitStatus.EXPLICIT;
     const closeQueue = useCallback(() => {
         void command({ action: 'queue', queueOpen: false });
         restoreButton.current?.focus();
@@ -98,16 +100,9 @@ export const MiniPlayer = () => {
             {queueOpen && <MiniQueue onClose={closeQueue} />}
             <div className={styles.turntable}>
                 <div aria-hidden="true" className={styles.grain} />
-                <div
-                    className={styles.artwork}
-                    style={{
-                        filter:
-                            blurExplicitImages && song?.explicitStatus === ExplicitStatus.EXPLICIT
-                                ? 'blur(20px)'
-                                : undefined,
-                    }}
-                >
+                <div className={clsx(styles.artwork, { [styles.censored]: censored })}>
                     <VinylArtwork
+                        censored={censored}
                         enabled
                         expectedSrc={image}
                         isActiveSong={Boolean(song)}
@@ -119,6 +114,7 @@ export const MiniPlayer = () => {
                         requestKey={[song?._uniqueId, image].join('|')}
                         shrinkOnPause={false}
                         src={image}
+                        surface="mini"
                     />
                 </div>
                 <div className={styles.overlay}>

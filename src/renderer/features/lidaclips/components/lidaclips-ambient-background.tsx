@@ -14,6 +14,8 @@ import {
     usePlayerStoreBase,
     useSettingsStore,
 } from '/@/renderer/store';
+import { useTimestampStoreBase } from '/@/renderer/store/timestamp.store';
+import { useIsDesktopPresented } from '/@/renderer/store/window-presentation.store';
 import { PlayerStatus } from '/@/shared/types/types';
 import {
     getLidaClipsAmbientPlaybackRate,
@@ -33,6 +35,8 @@ export const LidaClipsAmbientBackground = ({
     const videoRef = useRef<HTMLVideoElement>(null);
     const previousForegroundActiveRef = useRef(false);
     const skipSongResumeRef = useRef(false);
+    const wasHiddenRef = useRef(false);
+    const desktopPresented = useIsDesktopPresented();
     const status = usePlayerStatus();
     const songDuration = usePlayerDuration();
     const settings = useLidaClipsSettings();
@@ -185,12 +189,22 @@ export const LidaClipsAmbientBackground = ({
 
         video.playbackRate = foregroundActive ? 1 : playbackRate;
 
-        if (foregroundActive || status === PlayerStatus.PLAYING) {
+        // The muted ambient clip is decoded every frame; pause it while the desktop layout is
+        // not on screen (mini player, minimized, tray) and realign it with the song on return.
+        if (foregroundActive || (status === PlayerStatus.PLAYING && desktopPresented)) {
+            if (!foregroundActive && wasHiddenRef.current) {
+                const timestamp = useTimestampStoreBase.getState().timestamp;
+                if (Number.isFinite(video.duration) && video.duration > 0) {
+                    video.currentTime = (timestamp * playbackRate) % video.duration;
+                }
+            }
+            wasHiddenRef.current = false;
             void video.play().catch(() => {});
         } else {
+            if (!desktopPresented) wasHiddenRef.current = true;
             video.pause();
         }
-    }, [clipStreamUrl, foregroundActive, playbackRate, shouldRender, status]);
+    }, [clipStreamUrl, desktopPresented, foregroundActive, playbackRate, shouldRender, status]);
 
     useEffect(() => {
         const wasForegroundActive = previousForegroundActiveRef.current;

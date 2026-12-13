@@ -12,6 +12,7 @@ import {
     useFullScreenPlayerStoreActions,
 } from '/@/renderer/store/full-screen-player.store';
 import { usePlayerStatus } from '/@/renderer/store/player.store';
+import { useIsDesktopPresented } from '/@/renderer/store/window-presentation.store';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { Group } from '/@/shared/components/group/group';
 import { PlayerStatus, PlayerType } from '/@/shared/types/types';
@@ -29,6 +30,8 @@ const VisualizerInner = () => {
     const pauseTimerRef = useRef<NodeJS.Timeout | undefined>(undefined);
     const playerStatus = usePlayerStatus();
     const isPlaying = playerStatus === PlayerStatus.PLAYING;
+    // The analyzer draws every frame; stop it while the desktop layout is not on screen.
+    const desktopPresented = useIsDesktopPresented();
 
     useEffect(() => {
         let isMounted = true;
@@ -223,9 +226,13 @@ const VisualizerInner = () => {
     useEffect(() => {
         const { context } = webAudio || {};
         const inputNodes = getVisualizerAudioNodes(webAudio, playbackType);
-        const shouldRunForWebPlayback = playbackType === PlayerType.WEB && isPlaying;
+        const shouldRunForWebPlayback =
+            playbackType === PlayerType.WEB && isPlaying && desktopPresented;
         const shouldRunForMpvLoopback =
-            playbackType === PlayerType.LOCAL && isPlaying && inputNodes.length > 0;
+            playbackType === PlayerType.LOCAL &&
+            isPlaying &&
+            desktopPresented &&
+            inputNodes.length > 0;
 
         let audioMotion: any | undefined;
         if (
@@ -291,6 +298,7 @@ const VisualizerInner = () => {
         isCustomGradient,
         libraryLoaded,
         isPlaying,
+        desktopPresented,
     ]);
 
     // Kill visualizer after 5 seconds of pause

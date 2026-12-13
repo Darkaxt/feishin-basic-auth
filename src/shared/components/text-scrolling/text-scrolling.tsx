@@ -89,20 +89,14 @@ export const BaseTextScrolling = ({ children, gap, pause, speed, ...rest }: Text
         const distance = scrollDistance + gap;
         const duration = (distance / speed) * 1000;
 
+        // A timer, not a requestAnimationFrame loop: the pause used to wake the renderer on
+        // every display refresh for its whole length.
+        let sleepTimer: ReturnType<typeof setTimeout> | undefined;
+        let wake: (() => void) | undefined;
         const sleep = (ms: number) =>
             new Promise<void>((resolve) => {
-                const start = performance.now();
-
-                function frame(now: number) {
-                    if (cancelled || now - start >= ms) {
-                        resolve();
-                        return;
-                    }
-
-                    requestAnimationFrame(frame);
-                }
-
-                requestAnimationFrame(frame);
+                wake = resolve;
+                sleepTimer = setTimeout(resolve, ms);
             });
 
         const run = async () => {
@@ -134,6 +128,8 @@ export const BaseTextScrolling = ({ children, gap, pause, speed, ...rest }: Text
 
         return () => {
             cancelled = true;
+            clearTimeout(sleepTimer);
+            wake?.();
             track.getAnimations().forEach((a) => a.cancel());
         };
     }, [isOverflowing, scrollDistance, gap, pause, speed]);

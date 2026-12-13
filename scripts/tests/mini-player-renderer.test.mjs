@@ -14,6 +14,12 @@ const harness = () => {
     let listener;
     let resolveSnapshot;
     let subscriptions = 0;
+    let presentation = { visible: true };
+    let presentationListener;
+    let resolvePresentation;
+    const presentationSnapshot = new Promise((resolve) => {
+        resolvePresentation = resolve;
+    });
     const snapshot = new Promise((resolve) => {
         resolveSnapshot = resolve;
     });
@@ -28,6 +34,14 @@ const harness = () => {
                     subscriptions--;
                 };
             },
+            onWindowPresentation: (callback) => {
+                presentationListener = callback;
+                subscriptions++;
+                return () => {
+                    subscriptions--;
+                };
+            },
+            windowPresentation: () => presentationSnapshot,
         },
         localSettings: { set: () => {} },
     };
@@ -42,6 +56,13 @@ const harness = () => {
         '/@/renderer/store/player.store': { usePlayerSong: () => ({ id: 'loaded-track' }) },
         '/@/renderer/store/settings.store': {
             useWindowSettings: () => ({ miniPlayerAlwaysOnTop: true, miniPlayerOnMinimize: true }),
+        },
+        '/@/renderer/store/window-presentation.store': {
+            useWindowPresentationStore: {
+                setState: (value) => {
+                    presentation = { ...value };
+                },
+            },
         },
         'is-electron': { default: () => true },
         react: { useEffect: (effect) => effects.push(effect) },
@@ -73,11 +94,14 @@ const harness = () => {
         close: () => {
             for (const dispose of disposers) dispose?.();
         },
+        presentation: () => presentation,
         publish: (value) => listener(value),
+        publishPresentation: (value) => presentationListener(value),
         resize: (width) => {
             window.innerWidth = width;
             window.dispatchEvent(new Event('resize'));
         },
+        resolvePresentation,
         resolveSnapshot,
         state: () => state,
         subscriptions: () => subscriptions,
@@ -114,5 +138,22 @@ test('a newer mini request cancels the old viewport wait and unmount removes lis
     fixture.close();
     fixture.resize(900);
     assert.equal(fixture.state().active, true);
+    assert.equal(fixture.subscriptions(), 0);
+});
+
+test('native minimize and tray state reach the renderer, newest event first', async () => {
+    const fixture = harness();
+    fixture.publishPresentation({ visible: false });
+    assert.equal(fixture.presentation().visible, false);
+    fixture.resolvePresentation({ visible: true });
+    await Promise.resolve();
+    assert.equal(
+        fixture.presentation().visible,
+        false,
+        'A late startup snapshot cannot overwrite a newer presentation event',
+    );
+    fixture.publishPresentation({ visible: true });
+    assert.equal(fixture.presentation().visible, true);
+    fixture.close();
     assert.equal(fixture.subscriptions(), 0);
 });

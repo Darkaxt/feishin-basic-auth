@@ -8,7 +8,7 @@ import { playerHandoff } from './player-handoff';
 import { eventEmitter } from '/@/renderer/events/event-emitter';
 import { usePlayerEvents } from '/@/renderer/features/player/audio-player/hooks/use-player-events';
 import { getSongUrl } from '/@/renderer/features/player/audio-player/hooks/use-stream-url';
-import { AudioPlayer, PlayerOnProgressProps } from '/@/renderer/features/player/audio-player/types';
+import { AudioPlayer } from '/@/renderer/features/player/audio-player/types';
 import { useRadioStore } from '/@/renderer/features/radio/hooks/use-radio-player';
 import { getMpvProperties } from '/@/renderer/features/settings/components/playback/mpv-properties';
 import {
@@ -17,7 +17,6 @@ import {
     usePlaybackSettings,
     usePlayerActions,
     usePlayerHydrated,
-    usePlayerSong,
     usePlayerStore,
     useSettingsStore,
     useTimestampStoreBase,
@@ -38,7 +37,6 @@ interface MpvPlayerEngineProps {
     isMuted: boolean;
     isTransitioning: boolean;
     onEnded: () => void;
-    onProgress: (e: PlayerOnProgressProps) => void;
     playerRef: RefObject<MpvPlayerEngineHandle | null>;
     playerStatus: PlayerStatus;
     preservePitch?: boolean;
@@ -50,27 +48,13 @@ const mpvPlayer = isElectron() ? window.api.mpvPlayer : null;
 const mpvPlayerListener = isElectron() ? window.api.mpvPlayerListener : null;
 const ipc = isElectron() ? window.api.ipc : null;
 
-const PROGRESS_UPDATE_INTERVAL = 250;
-
 export const MpvPlayerEngine = (props: MpvPlayerEngineProps) => {
-    const {
-        isMuted,
-        isTransitioning,
-        onEnded,
-        onProgress,
-        playerRef,
-        playerStatus,
-        preservePitch,
-        speed,
-        volume,
-    } = props;
+    const { isMuted, onEnded, playerRef, playerStatus, preservePitch, speed, volume } = props;
 
     const [internalVolume, setInternalVolume] = useState(volume / 100 || 0);
     const isInitialized = useMpvInitialized();
     const playerHydrated = usePlayerHydrated();
-    const currentSong = usePlayerSong();
 
-    const progressIntervalRef = useRef<NodeJS.Timeout | null>(null);
     const queueSyncCoordinatorRef = useRef(createMpvQueueSyncCoordinator());
     const recoveryPositionRef = useRef<null | {
         isPlaying: boolean;
@@ -276,49 +260,8 @@ export const MpvPlayerEngine = (props: MpvPlayerEngineProps) => {
         }
     }, [isInitialized, playerStatus]);
 
-    const hasCurrentSong = !!currentSong?.id;
-
-    // Set up progress tracking
-    useEffect(() => {
-        if (progressIntervalRef.current) {
-            clearInterval(progressIntervalRef.current);
-        }
-        if (!hasCurrentSong) {
-            return;
-        }
-        let cancelled = false;
-
-        if (playerStatus !== PlayerStatus.PLAYING) {
-            return;
-        }
-
-        const updateProgress = async () => {
-            if (!mpvPlayer || cancelled) {
-                return;
-            }
-
-            try {
-                const time = await mpvPlayer.getCurrentTime();
-                if (time !== undefined && !cancelled) {
-                    onProgress({
-                        played: time / (time + 10),
-                        playedSeconds: time,
-                    });
-                }
-            } catch {
-                // Catch
-            }
-        };
-        progressIntervalRef.current = setInterval(updateProgress, PROGRESS_UPDATE_INTERVAL);
-        updateProgress();
-        return () => {
-            cancelled = true;
-            if (progressIntervalRef.current) {
-                clearInterval(progressIntervalRef.current);
-                progressIntervalRef.current = null;
-            }
-        };
-    }, [hasCurrentSong, isTransitioning, onProgress, playerStatus]);
+    // Position is polled by MpvPlayer (it owns the timestamp store); a second poll here
+    // only doubled the IPC and mpv socket traffic during playback.
 
     const { mediaAutoNext } = usePlayerActions();
 

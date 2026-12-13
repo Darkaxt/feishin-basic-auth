@@ -23,6 +23,10 @@ import { LyricLine } from '/@/renderer/features/lyrics/lyric-line';
 import { subscribePlayerStatus, usePlayerStoreBase } from '/@/renderer/store';
 import { subscribePlayerProgress, useTimestampStoreBase } from '/@/renderer/store/timestamp.store';
 import {
+    isDesktopPresented,
+    useIsDesktopPresented,
+} from '/@/renderer/store/window-presentation.store';
+import {
     FullLyricsMetadata,
     LyricAgent,
     SynchronizedLyrics as SynchronizedLyricsData,
@@ -44,7 +48,10 @@ export interface SynchronizedKaraokeLyricsProps extends Omit<FullLyricsMetadata,
     translationLyrics?: null | SynchronizedLyricsData;
 }
 
-const SEEK_DETECT_THRESHOLD_MS = 500;
+// MPV positions arrive every 500 ms, so ordinary playback (plus IPC jitter or a faster
+// playback speed) moved more than 500 ms between samples and was mistaken for a seek, which
+// rebuilt the whole lyrics view. A real seek jumps further than this.
+const SEEK_DETECT_THRESHOLD_MS = 1500;
 const PREVIEW_FONT_SIZE = 20;
 const PREVIEW_GAP = 20;
 
@@ -184,7 +191,8 @@ export const SynchronizedKaraokeLyrics = ({
         stopRaf();
 
         const runTick = () => {
-            if (statusRef.current !== PlayerStatus.PLAYING) {
+            // Hidden behind the mini player, minimized or in the tray: nothing to animate.
+            if (statusRef.current !== PlayerStatus.PLAYING || !isDesktopPresented()) {
                 stopRaf();
                 return;
             }
@@ -201,6 +209,16 @@ export const SynchronizedKaraokeLyrics = ({
 
         rafRef.current = requestAnimationFrame(runTick);
     }, [delayMsRef, stopRaf, syncAtTime]);
+
+    const desktopPresented = useIsDesktopPresented();
+    useEffect(() => {
+        if (!desktopPresented) {
+            stopRaf();
+            return;
+        }
+        // Resume on return; the first tick sees the position jump and resyncs as a seek.
+        if (statusRef.current === PlayerStatus.PLAYING) startRaf();
+    }, [desktopPresented, startRaf, stopRaf]);
 
     const syncFromCurrentTimestamp = useCallback(() => {
         const timestamp = useTimestampStoreBase.getState().timestamp;

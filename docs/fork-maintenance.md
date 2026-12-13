@@ -29,6 +29,13 @@ invariants if upstream moves code around.
 - The mini-player follows the Windows accent colour live (`system-accent-color` IPC from
   `src/main/features/core/system-accent.ts`), with readable dark/light overlay controls. Keep its
   `.mini .overlay ... [data-variant]` selectors above the shared ActionIcon variant rules.
+- Playback GPU budget (`docs/specs/2026-12-13-playback-gpu.md`): the vinyl record turns in
+  `steps(240, end)` (30 fps), never under an ancestor CSS filter (`.record-root` drops callers'
+  filters; `.record-shadow` draws the stationary shadow). Continuous visuals (record, visualizers,
+  lyrics frame loop, LidaClips ambient video) stop while their surface is off screen, using the
+  `window-presentation` IPC and `src/renderer/store/window-presentation.store.ts`, because
+  `backgroundThrottling: false` keeps Chromium reporting the page as visible. When an upstream
+  sync touches these files, keep the gates; `scripts/tests/playback-gpu.test.mjs` checks them.
 
 ## Current patch map
 

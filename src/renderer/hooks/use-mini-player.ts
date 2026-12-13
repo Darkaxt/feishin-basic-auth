@@ -5,6 +5,7 @@ import { flushSync } from 'react-dom';
 import { useMiniPlayerStore } from '/@/renderer/store/mini-player.store';
 import { usePlayerSong } from '/@/renderer/store/player.store';
 import { useWindowSettings } from '/@/renderer/store/settings.store';
+import { useWindowPresentationStore } from '/@/renderer/store/window-presentation.store';
 
 export const useMiniPlayer = () => {
     const song = usePlayerSong();
@@ -40,6 +41,18 @@ export const useMiniPlayer = () => {
             cancelViewportWait();
             unsubscribe();
         };
+    }, []);
+    useEffect(() => {
+        if (!isElectron()) return;
+        let receivedEvent = false;
+        const unsubscribe = window.api.browser.onWindowPresentation((state) => {
+            receivedEvent = true;
+            useWindowPresentationStore.setState(state);
+        });
+        void window.api.browser.windowPresentation().then((state) => {
+            if (!receivedEvent) useWindowPresentationStore.setState(state);
+        });
+        return unsubscribe;
     }, []);
     useEffect(() => {
         if (isElectron()) window.api.browser.miniPlayerTrack(Boolean(song));

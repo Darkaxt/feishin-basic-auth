@@ -30,7 +30,9 @@ export const PlayerbarWaveform = () => {
     const playerbarSlider = usePlayerbarSlider();
     const currentTime = usePlayerTimestamp();
     const containerRef = useRef<HTMLDivElement>(null);
-    const audioElementRef = useRef<HTMLAudioElement>(document.createElement('audio'));
+    // Created once; useRef's argument would build and discard an element on every render.
+    const [audioElement] = useState(() => document.createElement('audio'));
+    const audioElementRef = useRef<HTMLAudioElement>(audioElement);
     const { mediaSeekToTimestamp } = usePlayer();
     const [isLoading, setIsLoading] = useState(true);
     const [hasError, setHasError] = useState(false);

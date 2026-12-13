@@ -1,4 +1,8 @@
-import type { MiniPlayerCommand, MiniPlayerState } from '/@/shared/types/mini-player';
+import type {
+    MiniPlayerCommand,
+    MiniPlayerState,
+    WindowPresentation,
+} from '/@/shared/types/mini-player';
 
 import { ipcRenderer } from 'electron';
 
@@ -53,8 +57,18 @@ export const browser = {
             ipcRenderer.removeListener('mini-player-state', listener);
         };
     },
+    onWindowPresentation: (callback: (state: WindowPresentation) => void) => {
+        const listener = (_event: Electron.IpcRendererEvent, state: WindowPresentation) =>
+            callback(state);
+        ipcRenderer.on('window-presentation', listener);
+        return () => {
+            ipcRenderer.removeListener('window-presentation', listener);
+        };
+    },
     quit,
     unmaximize,
+    windowPresentation: (): Promise<WindowPresentation> =>
+        ipcRenderer.invoke('window-presentation-get'),
 };
 
 export type Browser = typeof browser;

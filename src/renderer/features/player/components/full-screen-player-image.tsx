@@ -95,6 +95,7 @@ const ImageWithPlaceholder = ({
 
     return (
         <VinylArtwork
+            censored={explicit}
             className={clsx(styles.image, className, {
                 [styles.censored]: explicit,
             })}

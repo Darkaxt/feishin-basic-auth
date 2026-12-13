@@ -8,3 +8,8 @@ export interface MiniPlayerState {
     queueOpen: boolean;
     viewportWidth?: number;
 }
+
+// Native window presentation: false while the main window is minimized or hidden to the tray.
+export interface WindowPresentation {
+    visible: boolean;
+}

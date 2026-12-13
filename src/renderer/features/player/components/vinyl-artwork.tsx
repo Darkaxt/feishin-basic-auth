@@ -5,6 +5,10 @@ import { CSSProperties, ReactNode, SyntheticEvent, useState } from 'react';
 import styles from './vinyl-artwork.module.css';
 
 import {
+    useIsDesktopPresented,
+    useIsWindowPresented,
+} from '/@/renderer/store/window-presentation.store';
+import {
     getVinylPresentation,
     isExactVinylArtworkReady,
     isWideVinylArtwork,
@@ -26,6 +30,8 @@ const grooves = Array.from({ length: VINYL_GROOVE_COUNT }, (_, index) => {
 });
 
 type VinylArtworkProps = {
+    // Blur the artwork for explicit tracks while the record shows (ancestor filters are dropped).
+    censored?: boolean;
     className?: string;
     enabled: boolean;
     expectedSrc?: string;
@@ -40,9 +46,12 @@ type VinylArtworkProps = {
     requestKey: string;
     shrinkOnPause: boolean;
     src?: string;
+    // The mini player stays on screen while the desktop layout behind it is hidden.
+    surface?: 'desktop' | 'mini';
 };
 
 export const VinylArtwork = ({
+    censored = false,
     className,
     enabled,
     expectedSrc,
@@ -57,8 +66,12 @@ export const VinylArtwork = ({
     requestKey,
     shrinkOnPause,
     src,
+    surface = 'desktop',
 }: VinylArtworkProps) => {
     const reducedMotion = Boolean(useReducedMotion());
+    const windowPresented = useIsWindowPresented();
+    const desktopPresented = useIsDesktopPresented();
+    const presented = surface === 'mini' ? windowPresented : desktopPresented;
     const [loadState, setLoadState] = useState<{
         failedRequestKey: null | string;
         resolvedRequestKey: null | string;
@@ -171,12 +184,13 @@ export const VinylArtwork = ({
     return (
         <motion.div
             {...motionProps}
-            className={clsx(className, styles.root, {
+            className={clsx(className, styles.root, styles.recordRoot, {
                 [styles.reducedMotion]: reducedMotion,
             })}
             style={{ ...motionProps.style, width: '100%' }}
         >
             <div className={styles.surface}>
+                <div aria-hidden="true" className={styles.recordShadow} />
                 <div
                     className={clsx(styles.record, {
                         [styles.rotating]:
@@ -184,12 +198,13 @@ export const VinylArtwork = ({
                     })}
                     style={{
                         animationDuration: `${VINYL_ROTATION_DURATION_MS}ms`,
-                        animationPlayState: presentation.rotate ? 'running' : 'paused',
+                        animationPlayState: presentation.rotate && presented ? 'running' : 'paused',
                     }}
                 >
                     <img
                         alt=""
                         className={clsx(styles.artwork, {
+                            [styles.censoredArtwork]: censored,
                             [styles.wideArtwork]: loadState.wide,
                         })}
                         draggable={false}

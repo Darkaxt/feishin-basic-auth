@@ -405,6 +405,24 @@ async function createWindow(first = true): Promise<void> {
         saveBounds: (bounds) => store.set('mini_player_bounds', bounds),
     });
     ipcMain.handle('mini-player-get', () => miniPlayer.getState());
+    // backgroundThrottling stays off for playback timers, so Chromium keeps reporting the page
+    // as visible. Tell the renderer when the window is really hidden so it can stop visuals.
+    const isPresented = () =>
+        Boolean(
+            mainWindow &&
+            !mainWindow.isDestroyed() &&
+            mainWindow.isVisible() &&
+            !mainWindow.isMinimized(),
+        );
+    const publishPresentation = () => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        mainWindow.webContents.send('window-presentation', { visible: isPresented() });
+    };
+    ipcMain.handle('window-presentation-get', () => ({ visible: isPresented() }));
+    mainWindow.on('minimize', publishPresentation);
+    mainWindow.on('restore', publishPresentation);
+    mainWindow.on('hide', publishPresentation);
+    mainWindow.on('show', publishPresentation);
     ipcMain.handle('mini-player-command', (event, request: MiniPlayerCommand) => {
         if (
             event.sender !== mainWindow?.webContents ||
@@ -557,6 +575,7 @@ async function createWindow(first = true): Promise<void> {
         log.info('Main window closed');
         ipcMain.removeHandler('window-clear-cache');
         ipcMain.removeHandler('mini-player-get');
+        ipcMain.removeHandler('window-presentation-get');
         ipcMain.removeHandler('mini-player-command');
         ipcMain.removeListener('mini-player-track', onMiniTrack);
         ipcMain.removeListener('mini-player-drag', onMiniDrag);

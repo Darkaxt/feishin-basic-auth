@@ -13,6 +13,7 @@ test('AudioMotion owns exactly one canvas after input replacement and releases i
     let cursor = 0;
     let dirty = false;
     let webAudio = { context: {}, visualizerInputs: [{}] };
+    let desktopPresented = true;
     const settings = {
         audiomotionanalyzer: { channelLayout: 'single', customGradients: [], gradient: 'classic' },
         type: 'audiomotionanalyzer',
@@ -68,6 +69,7 @@ test('AudioMotion owns exactly one canvas after input replacement and releases i
         PlayerStatus: { PLAYING: 'playing' },
         PlayerType: { LOCAL: 'local', WEB: 'web' },
         useAccent: () => 'blue',
+        useIsDesktopPresented: () => desktopPresented,
         usePlaybackType: () => 'local',
         usePlayerStatus: () => 'playing',
         useSettingsStore: (select) => select({ visualizer: settings }),
@@ -131,6 +133,12 @@ test('AudioMotion owns exactly one canvas after input replacement and releases i
         1,
         'old canvas must be removed before the replacement is displayed',
     );
+    desktopPresented = false;
+    render();
+    assert.equal(canvases.size, 0, 'no analyzer draws behind the mini player or while hidden');
+    desktopPresented = true;
+    render();
+    assert.equal(canvases.size, 1, 'the analyzer returns with the desktop layout');
     slots.forEach((slot) => slot.cleanup?.());
     assert.equal(canvases.size, 0);
 });

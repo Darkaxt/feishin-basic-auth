@@ -23,11 +23,36 @@
     transform: rotate(0deg);
 }
 
+/*
+ * A record turning at display refresh (up to 164 Hz here) kept the GPU busy for the whole
+ * track. 240 steps per 8 s turn is 30 updates a second, which still reads as smooth spin.
+ */
 .rotating {
     animation-name: vinyl-rotate;
-    animation-timing-function: linear;
+    animation-timing-function: steps(240, end);
     animation-iteration-count: infinite;
     will-change: transform;
+}
+
+/*
+ * A filter on an ancestor of the turning record is re-rendered for every rotation step, so
+ * callers' drop-shadow and blur filters are dropped while the record shows. A stationary
+ * circular shadow and a blur on the artwork itself (rasterised once) give the same look.
+ */
+.record-root {
+    filter: none !important;
+}
+
+.record-shadow {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    border-radius: 50%;
+    box-shadow: var(--vinyl-record-shadow, rgb(0 0 0 / 35%) 0 5px 15px);
+}
+
+.censored-artwork {
+    filter: blur(var(--vinyl-censor-blur, 30px));
 }
 
 .shrunk .surface {

@@ -18,6 +18,7 @@ import {
     useFullScreenPlayerStoreActions,
 } from '/@/renderer/store/full-screen-player.store';
 import { usePlayerStatus } from '/@/renderer/store/player.store';
+import { useIsDesktopPresented } from '/@/renderer/store/window-presentation.store';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { Group } from '/@/shared/components/group/group';
 import { Text } from '/@/shared/components/text/text';
@@ -70,6 +71,7 @@ const VisualizerInner = () => {
     const canvasRef = createRef<HTMLCanvasElement>();
     const containerRef = createRef<HTMLDivElement>();
     const visualizerRef = useRef<ButterchurnVisualizer | undefined>(undefined);
+    const desktopPresented = useIsDesktopPresented();
     const isInitializedRef = useRef(false);
     const [isVisualizerReady, setIsVisualizerReady] = useState(false);
     const [librariesLoaded, setLibrariesLoaded] = useState(false);
@@ -449,7 +451,8 @@ const VisualizerInner = () => {
 
     useEffect(() => {
         const visualizer = visualizerRef.current;
-        if (!visualizer || !isVisualizerReady) return;
+        // Hidden behind the mini player, minimized or in the tray: stop drawing frames.
+        if (!visualizer || !isVisualizerReady || !desktopPresented) return;
 
         let lastFrameTime = 0;
         const maxFPS = butterchurnSettings.maxFPS;
@@ -480,7 +483,7 @@ const VisualizerInner = () => {
                 animationFrameRef.current = undefined;
             }
         };
-    }, [isVisualizerReady, butterchurnSettings.maxFPS]);
+    }, [isVisualizerReady, butterchurnSettings.maxFPS, desktopPresented]);
 
     // Handle preset changes via subscriber
     useEffect(() => {
