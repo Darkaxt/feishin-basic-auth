@@ -258,6 +258,21 @@ test('Up Next integrates with paused clip advancement and unavailable-song recov
     assert.equal(store.getState().queue.priority.length, 0);
 });
 
+test('play reloads the track only when playback was stopped', () => {
+    const { emitter, store } = loadQueueStore();
+    store.getState().setQueue([{ id: 'current' }]);
+    let plays = 0;
+    emitter.on('PLAYER_PLAY', () => {
+        plays += 1;
+    });
+    store.getState().mediaPause();
+    store.getState().mediaPlay();
+    assert.equal(plays, 0, 'resuming from pause must not reload');
+    store.getState().mediaStop({ reset: false });
+    store.getState().mediaPlay();
+    assert.equal(plays, 1);
+});
+
 test('lyrics events reach subscribers once and detach on unmount', () => {
     const emitter = new EventEmitter();
     let cleanup;

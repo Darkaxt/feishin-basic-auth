@@ -36,6 +36,11 @@ let mpvInstance: MpvAPI | null = null;
 // alongside the one being started.
 let mpvCreatePromise: null | Promise<MpvAPI> = null;
 let currentPlayerData: null | PlayerData = null;
+// Set when the current song fails to load (e.g. reload right after resume, before the network is
+// back). The renderer is told to stop, so its next play reloads the queue.
+let loadFailed = false;
+// Bumped per set-queue so a load aborted by a newer one is not mistaken for a failure.
+let setQueueGeneration = 0;
 const socketPath = isWindows() ? `\\\\.\\pipe\\mpvserver-${pid}` : `/tmp/node-mpv-${pid}.sock`;
 
 // While quitting/restarting mpv, playlist-pos goes to -1 and node-mpv emits stopped/paused/
@@ -217,7 +222,8 @@ const createMpv = async (data: {
 
             // mpv uses playlist-pos = -1 when nothing is playing (ended, cleared, load failure, etc).
             if (currentPos === -1) {
-                if (previousPlaylistPos === 0) {
+                // A failed load also ends here; that is not a track end, so do not advance the queue.
+                if (previousPlaylistPos === 0 && !loadFailed) {
                     sendIfCurrent('renderer-player-track-ended');
                 }
                 mpv?.pause();
@@ -275,6 +281,24 @@ const waitForMpvProcessExit = (mpvProcess: ChildProcess) => {
 
     return new Promise<void>((resolve) => {
         mpvProcess.once('exit', () => resolve());
+    });
+};
+
+// node-mpv never settles a load whose mpv process ends (its socket just closes), which would leave
+// the renderer's serialized queue sync, and with it mpv recovery, waiting forever.
+const loadUntilExit = (mpv: MpvAPI, url: string) => {
+    const mpvProcess = getMpvChildProcess(mpv);
+    if (!mpvProcess) {
+        return mpv.load(url, 'replace');
+    }
+
+    let onExit: () => void;
+    const exited = new Promise<never>((_resolve, reject) => {
+        onExit = () => reject(new Error('mpv exited while loading'));
+        mpvProcess.once('exit', onExit);
+    });
+    return Promise.race([mpv.load(url, 'replace'), exited]).finally(() => {
+        mpvProcess.off('exit', onExit);
     });
 };
 
@@ -490,31 +514,33 @@ ipcMain.handle(
             return false;
         }
 
-        if (!current && !next) {
-            try {
+        const queueGeneration = ++setQueueGeneration;
+        const eventGeneration = playbackEventGeneration;
+        // False once a newer set-queue took over, or this mpv quit or died. Recovery then owns the
+        // renderer state, so a load cut off by it must neither unsuppress events nor send a stop.
+        const isLatest = () =>
+            queueGeneration === setQueueGeneration && eventGeneration === playbackEventGeneration;
+        loadFailed = false;
+
+        // Loading emits transient pause/resume and playlist-pos changes (a failed load looks like a
+        // track end). The renderer already knows the intended state, so suppress them while loading.
+        suppressRendererPlaybackEvents = true;
+
+        try {
+            if (!current && !next) {
                 await instance.clearPlaylist();
                 await instance.pause();
                 return true;
-            } catch (err: any | NodeMpvError) {
-                mpvLog({ action: `Failed to clear play queue` }, err);
-                return false;
             }
-        }
 
-        // A paused preload briefly emits resumed events while mpv replaces the queue. Keep those
-        // events from overwriting the renderer's restored STOPPED/PAUSED state.
-        const shouldSuppressLoadEvents = pause === true;
-        if (shouldSuppressLoadEvents) {
-            suppressRendererPlaybackEvents = true;
-        }
-
-        try {
             if (current) {
                 try {
-                    await instance.load(current, 'replace');
+                    await loadUntilExit(instance, current);
                 } catch (error: any | NodeMpvError) {
-                    mpvLog({ action: `Failed to load current song` }, error);
-                    await instance.play();
+                    if (isLatest()) {
+                        mpvLog({ action: `Failed to load current song` }, error);
+                        loadFailed = true;
+                    }
                     return false;
                 }
 
@@ -539,8 +565,11 @@ ipcMain.handle(
             mpvLog({ action: `Failed to set play queue` }, err);
             return false;
         } finally {
-            if (shouldSuppressLoadEvents) {
+            if (isLatest()) {
                 suppressRendererPlaybackEvents = false;
+                if (loadFailed) {
+                    sendRendererPlaybackEvent('renderer-player-stop');
+                }
             }
         }
     },
@@ -808,7 +837,17 @@ const cleanupMpv = async (force = false) => {
 // (the connection silently dropped while the network adapter was suspended). Tell
 // the renderer to reload mpv so it reconnects with a fresh stream instead of staying
 // stuck on the old, now-dead connection until the app is manually restarted.
+// Electron on Linux emits 'resume' twice per wake (observed 1-6 ms apart).
+// Reloading twice spawns two mpv instances whose listeners both forward events, so every track
+// change triggers auto-next twice and skips a song (#2532).
+const RESUME_DEBOUNCE_MS = 2000;
+let lastResumeAt = 0;
 powerMonitor.on('resume', () => {
+    const now = Date.now();
+    if (now - lastResumeAt < RESUME_DEBOUNCE_MS) {
+        return;
+    }
+    lastResumeAt = now;
     mpvLog({ action: 'System resumed from sleep, notifying renderer to reconnect mpv' });
     getMainWindow()?.webContents.send('renderer-mpv-reconnect');
 });
