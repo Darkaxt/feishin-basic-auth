@@ -292,9 +292,8 @@ function emitPlayerPlayEvent(
     } else {
         // Otherwise, emit PLAYER_PLAY event for current song if available
         const currentState = get();
-        const queue = currentState.getQueue();
         const currentIndex = currentState.player.index;
-        const currentSong = queue.items[currentIndex];
+        const currentSong = currentState.getCurrentSong();
 
         if (currentSong && currentIndex !== undefined && currentIndex >= 0) {
             eventEmitter.emit('PLAYER_PLAY', {
@@ -307,9 +306,8 @@ function emitPlayerPlayEvent(
 
 function emitPlayerStop(get: () => PlayerState, reset: boolean): void {
     const currentState = get();
-    const queue = currentState.getQueue();
     const currentIndex = currentState.player.index;
-    const currentSong = queue.items[currentIndex];
+    const currentSong = currentState.getCurrentSong();
 
     eventEmitter.emit('PLAYER_STOP', {
         id: currentSong?._uniqueId,

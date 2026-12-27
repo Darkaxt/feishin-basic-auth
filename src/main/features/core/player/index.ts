@@ -18,6 +18,7 @@ import { ensureManagedMpv } from './mpv-runtime';
 
 import { isWindows } from '/@/main/env';
 import { PlayerData } from '/@/shared/types/domain-types';
+import { MpvSetQueueResult } from '/@/shared/utils/mpv-queue-sync';
 import { normalizePlaybackStartTime } from '/@/shared/utils/playback-restore';
 
 declare module 'node-mpv';
@@ -37,8 +38,12 @@ let mpvInstance: MpvAPI | null = null;
 let mpvCreatePromise: null | Promise<MpvAPI> = null;
 let currentPlayerData: null | PlayerData = null;
 // Set when the current song fails to load (e.g. reload right after resume, before the network is
-// back). The renderer is told to stop, so its next play reloads the queue.
+// back). The renderer stops on the set-queue result, so its next play reloads the queue; mpv's own
+// late idle events for the failed load must not stop or advance whatever it plays by then.
 let loadFailed = false;
+// Pause state to apply once a set-queue finishes loading. Play/pause requests that arrive meanwhile
+// update it, so a slow load cannot start playback the user (or a LidaClips clip) already paused.
+let pauseAfterLoad: boolean | undefined;
 // Bumped per set-queue so a load aborted by a newer one is not mistaken for a failure.
 let setQueueGeneration = 0;
 const socketPath = isWindows() ? `\\\\.\\pipe\\mpvserver-${pid}` : `/tmp/node-mpv-${pid}.sock`;
@@ -248,7 +253,9 @@ const createMpv = async (data: {
 
     // Automatically updates the play button when the player is stopped
     mpv.on('stopped', () => {
-        sendIfCurrent('renderer-player-stop');
+        if (!loadFailed) {
+            sendIfCurrent('renderer-player-stop');
+        }
     });
 
     // Automatically updates the play button when the player is paused
@@ -284,20 +291,20 @@ const waitForMpvProcessExit = (mpvProcess: ChildProcess) => {
     });
 };
 
-// node-mpv never settles a load whose mpv process ends (its socket just closes), which would leave
-// the renderer's serialized queue sync, and with it mpv recovery, waiting forever.
-const loadUntilExit = (mpv: MpvAPI, url: string) => {
+// node-mpv never settles a load or seek whose mpv process ends (its socket just closes), which would
+// leave the renderer's serialized queue sync, and with it mpv recovery, waiting forever.
+const untilMpvExit = <T>(mpv: MpvAPI, operation: Promise<T>): Promise<T> => {
     const mpvProcess = getMpvChildProcess(mpv);
     if (!mpvProcess) {
-        return mpv.load(url, 'replace');
+        return operation;
     }
 
     let onExit: () => void;
     const exited = new Promise<never>((_resolve, reject) => {
-        onExit = () => reject(new Error('mpv exited while loading'));
+        onExit = () => reject(new Error('mpv exited while setting the play queue'));
         mpvProcess.once('exit', onExit);
     });
-    return Promise.race([mpv.load(url, 'replace'), exited]).finally(() => {
+    return Promise.race([operation, exited]).finally(() => {
         mpvProcess.off('exit', onExit);
     });
 };
@@ -435,6 +442,7 @@ ipcMain.handle('player-clean-up', async () => {
 });
 
 ipcMain.on('player-start', async () => {
+    pauseAfterLoad = false;
     try {
         await getMpvInstance()?.play();
     } catch (err: any | NodeMpvError) {
@@ -444,6 +452,7 @@ ipcMain.on('player-start', async () => {
 
 // Starts the player
 ipcMain.on('player-play', async () => {
+    pauseAfterLoad = false;
     try {
         await getMpvInstance()?.play();
     } catch (err: any | NodeMpvError) {
@@ -453,6 +462,7 @@ ipcMain.on('player-play', async () => {
 
 // Pauses the player
 ipcMain.on('player-pause', async () => {
+    pauseAfterLoad = true;
     try {
         await getMpvInstance()?.pause();
     } catch (err: any | NodeMpvError) {
@@ -462,6 +472,7 @@ ipcMain.on('player-pause', async () => {
 
 // Stops the player
 ipcMain.on('player-stop', async () => {
+    pauseAfterLoad = true;
     try {
         await getMpvInstance()?.stop();
     } catch (err: any | NodeMpvError) {
@@ -508,68 +519,80 @@ ipcMain.on('player-seek-to', async (_event, time: number) => {
 // Sets the queue in position 0 and 1 to the given data. Used when manually starting a song or using the next/prev buttons
 ipcMain.handle(
     'player-set-queue',
-    async (_event, current?: string, next?: string, pause?: boolean, startTime?: number) => {
+    async (
+        _event,
+        current?: string,
+        next?: string,
+        pause?: boolean,
+        startTime?: number,
+    ): Promise<MpvSetQueueResult> => {
         const instance = getMpvInstance();
         if (!instance?.isRunning()) {
-            return false;
+            return 'not-loaded';
         }
 
         const queueGeneration = ++setQueueGeneration;
         const eventGeneration = playbackEventGeneration;
-        // False once a newer set-queue took over, or this mpv quit or died. Recovery then owns the
-        // renderer state, so a load cut off by it must neither unsuppress events nor send a stop.
+        // False once a newer set-queue took over, or this mpv quit or died. The newer owner then
+        // controls mpv and the event suppression, so this one must not touch either anymore.
         const isLatest = () =>
             queueGeneration === setQueueGeneration && eventGeneration === playbackEventGeneration;
         loadFailed = false;
+        pauseAfterLoad = pause;
 
         // Loading emits transient pause/resume and playlist-pos changes (a failed load looks like a
         // track end). The renderer already knows the intended state, so suppress them while loading.
         suppressRendererPlaybackEvents = true;
 
-        try {
+        const replaceQueue = async (): Promise<MpvSetQueueResult> => {
             if (!current && !next) {
                 await instance.clearPlaylist();
-                await instance.pause();
-                return true;
+                if (isLatest()) await instance.pause();
+                return isLatest() ? 'loaded' : 'not-loaded';
             }
 
             if (current) {
                 try {
-                    await loadUntilExit(instance, current);
+                    await instance.load(current, 'replace');
                 } catch (error: any | NodeMpvError) {
-                    if (isLatest()) {
-                        mpvLog({ action: `Failed to load current song` }, error);
-                        loadFailed = true;
-                    }
-                    return false;
+                    if (!isLatest()) return 'not-loaded';
+                    mpvLog({ action: `Failed to load current song` }, error);
+                    loadFailed = true;
+                    return 'load-failed';
                 }
+                if (!isLatest()) return 'not-loaded';
 
                 if (next) {
                     await instance.load(next, 'append');
+                    if (!isLatest()) return 'not-loaded';
                 }
             }
 
             const normalizedStartTime = normalizePlaybackStartTime(startTime);
             if (normalizedStartTime !== undefined) {
                 await instance.goToPosition(normalizedStartTime);
+                if (!isLatest()) return 'not-loaded';
             }
 
-            if (pause) {
+            if (pauseAfterLoad) {
                 await instance.pause();
-            } else if (pause === false) {
+            } else if (pauseAfterLoad === false) {
                 // Only force play if pause is explicitly false
                 await instance.play();
             }
-            return true;
+            return isLatest() ? 'loaded' : 'not-loaded';
+        };
+
+        try {
+            return await untilMpvExit(instance, replaceQueue());
         } catch (err: any | NodeMpvError) {
-            mpvLog({ action: `Failed to set play queue` }, err);
-            return false;
+            if (isLatest()) {
+                mpvLog({ action: `Failed to set play queue` }, err);
+            }
+            return 'not-loaded';
         } finally {
             if (isLatest()) {
                 suppressRendererPlaybackEvents = false;
-                if (loadFailed) {
-                    sendRendererPlaybackEvent('renderer-player-stop');
-                }
             }
         }
     },

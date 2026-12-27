@@ -192,8 +192,9 @@ function loadQueueStore() {
     return { emitter, store, types };
 }
 
-function loadSource(path, mocks = {}, globals = {}) {
-    const source = readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+function loadSource(path, mocks = {}, globals = {}, exposed = '') {
+    const source = `${readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8')}
+${exposed}`;
     const { outputText } = ts.transpileModule(source, {
         compilerOptions: {
             esModuleInterop: true,
@@ -273,6 +274,177 @@ test('play reloads the track only when playback was stopped', () => {
     assert.equal(plays, 1);
 });
 
+test('stop and play identify the current song in shuffled order', () => {
+    const { emitter, store, types } = loadQueueStore();
+    store.getState().setQueue([{ id: 'a' }, { id: 'b' }]);
+    store.setState((state) => ({
+        ...state,
+        player: { ...state.player, index: 0, shuffle: types.PlayerShuffle.TRACK },
+        queue: { ...state.queue, shuffled: [1, 0] },
+    }));
+    const current = store.getState().getCurrentSong();
+    assert.equal(current.id, 'b');
+    const events = [];
+    emitter.on('PLAYER_STOP', ({ id }) => events.push(id));
+    emitter.on('PLAYER_PLAY', ({ id }) => events.push(id));
+    store.getState().mediaStop({ reset: false });
+    store.getState().mediaPlay();
+    assert.deepEqual(events, [current._uniqueId, current._uniqueId]);
+});
+
+test('a failed load stops playback only while it is still the current request', async () => {
+    const queueSync = await import('../../src/shared/utils/mpv-queue-sync.ts');
+    for (const movedOn of [null, 'next', 'radio', 'reset']) {
+        const settle = [];
+        const stops = [];
+        let radioUrl = null;
+        let currentSong = { _uniqueId: 'a', id: 'a' };
+        const { replaceMpvQueue } = loadSource(
+            'src/renderer/features/player/audio-player/engine/mpv-player-engine.tsx',
+            {
+                './player-handoff': {},
+                '/@/renderer/events/event-emitter': {},
+                '/@/renderer/features/player/audio-player/hooks/use-player-events': {},
+                '/@/renderer/features/player/audio-player/hooks/use-stream-url': {
+                    getSongUrl: async (song) => song.id,
+                },
+                '/@/renderer/features/radio/hooks/use-radio-player': {
+                    useRadioStore: { getState: () => ({ currentStreamUrl: radioUrl }) },
+                },
+                '/@/renderer/features/settings/components/playback/mpv-properties': {},
+                '/@/renderer/store': {
+                    usePlayerStore: {
+                        getState: () => ({
+                            getPlayerData: () => ({ currentSong, status: 'playing' }),
+                            mediaStop: (options) => stops.push({ ...options }),
+                        }),
+                    },
+                },
+                '/@/renderer/store/full-screen-player.store': {},
+                '/@/renderer/utils/logger': {},
+                '/@/shared/types/types': { PlayerStatus: { PLAYING: 'playing' } },
+                '/@/shared/utils/lidaclips': {},
+                '/@/shared/utils/mpv-queue-sync': queueSync,
+                '/@/shared/utils/playback-restore': {},
+                'is-electron': () => true,
+                react: {},
+                'react/jsx-runtime': {},
+            },
+            {
+                window: {
+                    api: {
+                        mpvPlayer: {
+                            setQueue: () => new Promise((resolve) => settle.push(resolve)),
+                        },
+                    },
+                },
+            },
+            'export { replaceMpvQueue };',
+        );
+        const coordinator = queueSync.createMpvQueueSyncCoordinator();
+        const sync = (isLatest) => replaceMpvQueue({}, isLatest);
+        const first = coordinator.markReady(sync);
+        await new Promise(setImmediate);
+        let second;
+        if (movedOn === 'next') {
+            currentSong = { _uniqueId: 'b', id: 'b' };
+            second = coordinator.request(sync);
+        }
+        if (movedOn === 'radio') radioUrl = 'station';
+        if (movedOn === 'reset') coordinator.reset();
+        settle[0]('load-failed');
+        assert.equal(await first, false);
+        assert.deepEqual(stops, movedOn ? [] : [{ reset: false }], `moved on: ${movedOn}`);
+        if (second) {
+            await new Promise(setImmediate);
+            settle[1]('loaded');
+            assert.equal(await second, true);
+        }
+    }
+});
+
+test('radio reloads into a recreated mpv and stops the shared player when it fails', async () => {
+    const effects = [];
+    const loads = [];
+    const stops = [];
+    let ready = true;
+    let result = 'loaded';
+    let state;
+    const { useRadioAudioInstance, useRadioStore } = loadSource(
+        'src/renderer/features/radio/hooks/use-radio-player.ts',
+        {
+            '/@/renderer/features/player/audio-player/hooks/use-player-events': {
+                usePlayerEvents: () => {},
+            },
+            '/@/renderer/store': {
+                useMpvInitialized: () => ready,
+                usePlaybackType: () => 'local',
+                usePlayerStoreBase: {
+                    getState: () => ({
+                        mediaPlay: () => {},
+                        mediaStop: (options) => stops.push({ ...options }),
+                    }),
+                },
+                useSettingsStore: {},
+            },
+            '/@/renderer/utils/logger': { logger: { debug: () => {} } },
+            '/@/shared/types/types': { PlayerStatus: {}, PlayerType: { LOCAL: 'local' } },
+            'icecast-metadata-stats': {},
+            'is-electron': () => true,
+            react: { useEffect: (effect, deps) => effects.push({ deps, effect }) },
+            'zustand/traditional': {
+                createWithEqualityFn: (create) => {
+                    const set = (next) => {
+                        state = {
+                            ...state,
+                            ...(typeof next === 'function' ? next(state) : next),
+                        };
+                    };
+                    state = create(set);
+                    const useStore = (select) => (select ? select(state) : state);
+                    useStore.getState = () => state;
+                    return useStore;
+                },
+            },
+        },
+        {
+            window: {
+                api: {
+                    mpvPlayer: {
+                        pause: () => {},
+                        setQueue: async (...args) => {
+                            loads.push(args);
+                            return result;
+                        },
+                    },
+                },
+            },
+        },
+    );
+    const render = () => {
+        useRadioAudioInstance();
+        return effects.at(-1);
+    };
+    useRadioStore.getState().actions.play('station', 'Station');
+    const before = render();
+    before.effect();
+    ready = false;
+    render().effect();
+    assert.equal(loads.length, 1, 'no load while mpv is being recreated');
+    ready = true;
+    result = 'load-failed';
+    const after = render();
+    assert.notDeepEqual(effects.at(-2).deps, after.deps, 'readiness re-runs the effect');
+    after.effect();
+    await new Promise(setImmediate);
+    assert.deepEqual(loads, [
+        ['station', undefined, false],
+        ['station', undefined, false],
+    ]);
+    assert.equal(useRadioStore.getState().currentStreamUrl, null);
+    assert.deepEqual(stops, [{ reset: false }]);
+});
+
 test('lyrics events reach subscribers once and detach on unmount', () => {
     const emitter = new EventEmitter();
     let cleanup;
@@ -326,7 +498,7 @@ test('MPV startup preserves queued resume and gates controls until ready', async
             setProperties: () => calls.push('properties'),
             setQueue: (...args) => {
                 calls.push(args);
-                return Promise.resolve(true);
+                return Promise.resolve('loaded');
             },
             volume: () => calls.push('volume'),
         };
@@ -416,7 +588,7 @@ test('MPV waits for persisted player hydration before startup queue sync', async
         setProperties: () => calls.push('properties'),
         setQueue: () => {
             calls.push('queue');
-            return Promise.resolve(true);
+            return Promise.resolve('loaded');
         },
     };
     const store = {

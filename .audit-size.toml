@@ -1,0 +1,3 @@
+# Size limits for source audits. Translation catalogs are upstream's data files, one per language
+# (edited by Weblate); splitting them here would conflict with every upstream sync.
+exclude = ["src/i18n/locales/**"]

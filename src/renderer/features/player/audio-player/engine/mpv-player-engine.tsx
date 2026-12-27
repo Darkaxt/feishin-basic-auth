@@ -156,8 +156,8 @@ export const MpvPlayerEngine = (props: MpvPlayerEngineProps) => {
 
             const recoveryPosition = recoveryPositionRef.current;
             const pendingLocalSeek = playerHandoff.pendingLocalSeek;
-            const queuePopulated = await queueSyncCoordinator.markReady(() =>
-                replaceMpvQueue(transcode, {
+            const queuePopulated = await queueSyncCoordinator.markReady((isLatest) =>
+                replaceMpvQueue(transcode, isLatest, {
                     isPlaying: recoveryPosition?.isPlaying,
                     startTime: recoveryPosition
                         ? getRestoredPlaybackStartTime({
@@ -311,10 +311,14 @@ export const MpvPlayerEngine = (props: MpvPlayerEngineProps) => {
     usePlayerEvents(
         {
             onMediaNext: () => {
-                queueSyncCoordinatorRef.current.request(() => replaceMpvQueue(transcode));
+                queueSyncCoordinatorRef.current.request((isLatest) =>
+                    replaceMpvQueue(transcode, isLatest),
+                );
             },
             onMediaPrev: () => {
-                queueSyncCoordinatorRef.current.request(() => replaceMpvQueue(transcode));
+                queueSyncCoordinatorRef.current.request((isLatest) =>
+                    replaceMpvQueue(transcode, isLatest),
+                );
             },
             onNextSongInsertion: async (song) => {
                 const radioState = useRadioStore.getState();
@@ -328,8 +332,8 @@ export const MpvPlayerEngine = (props: MpvPlayerEngineProps) => {
             },
             onPlayerPlay: (properties) => {
                 const playerData = usePlayerStore.getState().getPlayerData();
-                queueSyncCoordinatorRef.current.request(() =>
-                    replaceMpvQueue(transcode, {
+                queueSyncCoordinatorRef.current.request((isLatest) =>
+                    replaceMpvQueue(transcode, isLatest, {
                         startTime: getRestoredPlaybackStartTime({
                             currentSongId: playerData.currentSong?._uniqueId,
                             savedSongId: properties.id,
@@ -339,12 +343,14 @@ export const MpvPlayerEngine = (props: MpvPlayerEngineProps) => {
                 );
             },
             onPlayerQueueSync: () => {
-                queueSyncCoordinatorRef.current.request(() => replaceMpvQueue(transcode));
+                queueSyncCoordinatorRef.current.request((isLatest) =>
+                    replaceMpvQueue(transcode, isLatest),
+                );
             },
             onQueueCleared: () => {},
             onQueueRestored: (properties) => {
-                queueSyncCoordinatorRef.current.request(() =>
-                    replaceMpvQueue(transcode, {
+                queueSyncCoordinatorRef.current.request((isLatest) =>
+                    replaceMpvQueue(transcode, isLatest, {
                         startTime: normalizePlaybackStartTime(properties.position),
                     }),
                 );
@@ -419,6 +425,7 @@ async function replaceMpvQueue(
         enabled: boolean;
         format?: string | undefined;
     },
+    isLatest: () => boolean,
     options?: { isPlaying?: boolean; startTime?: number },
 ) {
     // Don't override queue if radio is active
@@ -437,16 +444,32 @@ async function replaceMpvQueue(
     const nextSongUrl = isDifferentNextSong
         ? await getSongUrl(playerData.nextSong!, transcode, true)
         : undefined;
+    // Read the status again: the user may have paused while the stream URLs were resolved.
+    const { status } = usePlayerStore.getState().getPlayerData();
     const plan = createMpvQueuePlan({
         currentUrl: currentSongUrl,
-        isPlaying: options?.isPlaying ?? playerData.status === PlayerStatus.PLAYING,
+        isPlaying: options?.isPlaying ?? status === PlayerStatus.PLAYING,
         nextUrl: nextSongUrl,
         startTime: options?.startTime,
     });
 
-    if (!plan || !mpvPlayer) {
+    // A station may also have started while the stream URLs were resolved.
+    if (!plan || !mpvPlayer || useRadioStore.getState().currentStreamUrl) {
         return false;
     }
 
-    return mpvPlayer.setQueue(plan.currentUrl, plan.nextUrl, plan.pause, plan.startTime);
+    const result = await mpvPlayer.setQueue(
+        plan.currentUrl,
+        plan.nextUrl,
+        plan.pause,
+        plan.startTime,
+    );
+
+    // Stop at the saved position so the next play reloads the track. A failure the user already
+    // moved on from (next track, radio, another player) must not stop what replaced it.
+    if (result === 'load-failed' && isLatest() && !useRadioStore.getState().currentStreamUrl) {
+        usePlayerStore.getState().mediaStop({ reset: false });
+    }
+
+    return result === 'loaded';
 }

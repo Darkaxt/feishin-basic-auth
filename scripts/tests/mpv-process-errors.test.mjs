@@ -64,12 +64,9 @@ test('unexpected mpv recovery snapshots play state before reinitialization', () 
     );
     assert.match(
         source,
-        /replaceMpvQueue\(transcode, \{[\s\S]*isPlaying:\s*recoveryPosition\?\.isPlaying/,
+        /replaceMpvQueue\(transcode, isLatest, \{[\s\S]*isPlaying:\s*recoveryPosition\?\.isPlaying/,
     );
-    assert.match(
-        source,
-        /isPlaying:\s*options\?\.isPlaying \?\? playerData\.status === PlayerStatus\.PLAYING/,
-    );
+    assert.match(source, /isPlaying:\s*options\?\.isPlaying \?\? status === PlayerStatus\.PLAYING/);
 });
 
 test('production logging cannot recurse on a broken inherited console pipe', () => {
@@ -100,7 +97,7 @@ test('mpv shutdown targets node-mpv child process and waits for its exit', () =>
 });
 
 // Runs the real player-set-queue handler against a scripted mpv.
-function loadSetQueue(load) {
+function loadSetQueue(load, seek = async () => {}) {
     const source = readFileSync(resolve('src/main/features/core/player/index.ts'), 'utf8');
     const slice = (from, to) => {
         const start = source.indexOf(from);
@@ -112,9 +109,11 @@ function loadSetQueue(load) {
         `let suppressRendererPlaybackEvents = false;
         let playbackEventGeneration = 0;
         let loadFailed = false;
+        let pauseAfterLoad;
         let setQueueGeneration = 0;
         ${slice('const sendRendererPlaybackEvent', 'type NodeMpvError')}
-        ${slice('const loadUntilExit', 'const quit = async')}
+        ${slice('const untilMpvExit', 'const quit = async')}
+        ${slice("ipcMain.on('player-play'", '// Stops the player')}
         ${slice("ipcMain.handle(\n    'player-set-queue'", '// Replaces the queue in position 1')}
         globalThis.probe = {
             endProcess: () => {
@@ -131,7 +130,10 @@ function loadSetQueue(load) {
     const mpvProcess = new EventEmitter();
     const mpv = {
         clearPlaylist: async () => calls.push('clear'),
-        goToPosition: async (time) => calls.push(`seek ${time}`),
+        goToPosition: (time) => {
+            calls.push(`seek ${time}`);
+            return seek();
+        },
         isRunning: () => true,
         load: (url, mode) => {
             calls.push(`${mode} ${url}`);
@@ -140,6 +142,7 @@ function loadSetQueue(load) {
         pause: async () => calls.push('pause'),
         play: async () => calls.push('play'),
     };
+    const ipc = {};
     let setQueue;
     const context = {
         getMainWindow: () => ({ webContents: { send: (channel) => calls.push(channel) } }),
@@ -149,20 +152,23 @@ function loadSetQueue(load) {
             handle: (_channel, handler) => {
                 setQueue = (...args) => handler(null, ...args);
             },
+            on: (channel, handler) => {
+                ipc[channel] = handler;
+            },
         },
         mpvLog: ({ action }) => errors.push(action),
         normalizePlaybackStartTime: (time) => time,
     };
     vm.runInNewContext(outputText, context);
-    return { calls, errors, mpvProcess, probe: context.probe, setQueue };
+    return { calls, errors, ipc, mpvProcess, probe: context.probe, setQueue };
 }
 
-test('a failed song load stops the renderer instead of advancing the queue', async () => {
+test('a failed song load is reported without advancing or stopping the renderer itself', async () => {
     const { calls, errors, mpvProcess, probe, setQueue } = loadSetQueue(async () => {
         throw new Error('unreachable');
     });
-    assert.equal(await setQueue('a', 'b', false, 42), false);
-    assert.deepEqual(calls, ['replace a', 'renderer-player-stop']);
+    assert.equal(await setQueue('a', 'b', false, 42), 'load-failed');
+    assert.deepEqual(calls, ['replace a']);
     assert.deepEqual(errors, ['Failed to load current song']);
     assert.equal(probe.loadFailed(), true);
     assert.equal(probe.suppressed(), false);
@@ -171,40 +177,70 @@ test('a failed song load stops the renderer instead of advancing the queue', asy
 
 test('a loaded song keeps its restored position and paused state', async () => {
     const { calls, mpvProcess, probe, setQueue } = loadSetQueue(async () => {});
-    assert.equal(await setQueue('a', 'b', true, 42), true);
+    assert.equal(await setQueue('a', 'b', true, 42), 'loaded');
     assert.deepEqual(calls, ['replace a', 'append b', 'seek 42', 'pause']);
     assert.equal(probe.suppressed(), false);
     assert.equal(mpvProcess.listenerCount('exit'), 0);
 });
 
-test('a load aborted by a newer one is not reported as a failure', async () => {
-    let abortFirst;
-    const { calls, errors, probe, setQueue } = loadSetQueue((url) =>
-        url === 'a'
-            ? new Promise((_resolve, reject) => {
-                  abortFirst = reject;
-              })
-            : Promise.resolve(),
-    );
-    const first = setQueue('a', undefined, false);
-    const second = setQueue('b', undefined, false);
-    abortFirst(new Error('aborted'));
-    assert.equal(await first, false);
-    assert.equal(await second, true);
-    assert.ok(!calls.includes('renderer-player-stop'));
-    assert.deepEqual(errors, []);
-    assert.equal(probe.suppressed(), false);
+test('a superseded load neither fails nor touches what replaced it', async () => {
+    for (const outcome of ['resolve', 'reject']) {
+        const settle = {};
+        const { calls, errors, probe, setQueue } = loadSetQueue((url) =>
+            url === 'a'
+                ? new Promise((resolve, reject) => Object.assign(settle, { reject, resolve }))
+                : Promise.resolve(),
+        );
+        const song = setQueue('a', 'b', true, 42);
+        assert.equal(await setQueue('radio', undefined, false), 'loaded');
+        settle[outcome](new Error('aborted'));
+        assert.equal(await song, 'not-loaded');
+        assert.deepEqual(calls, ['replace a', 'replace radio', 'play']);
+        assert.deepEqual(errors, []);
+        assert.equal(probe.suppressed(), false);
+    }
 });
 
-test('mpv exiting during a load releases the queue sync without stopping recovery', async () => {
-    const { calls, errors, mpvProcess, probe, setQueue } = loadSetQueue(
-        () => new Promise(() => {}),
+test('a pause during a slow load is not overridden when the load finishes', async () => {
+    let finish;
+    const { calls, ipc, setQueue } = loadSetQueue(
+        () =>
+            new Promise((resolve) => {
+                finish = resolve;
+            }),
     );
     const pending = setQueue('a', undefined, false);
-    probe.endProcess();
-    mpvProcess.emit('exit');
-    assert.equal(await pending, false);
-    assert.deepEqual(calls, ['replace a']);
-    assert.deepEqual(errors, []);
-    assert.equal(probe.suppressed(), true, 'events stay suppressed until mpv is recreated');
+    await ipc['player-pause']();
+    finish();
+    assert.equal(await pending, 'loaded');
+    assert.deepEqual(calls, ['replace a', 'pause', 'pause']);
+});
+
+test('mpv exiting during any queue step releases the sync so recovery can run', async () => {
+    const never = () => new Promise(() => {});
+    const { createMpvQueueSyncCoordinator } =
+        await import('../../src/shared/utils/mpv-queue-sync.ts');
+    for (const [load, seek] of [
+        [never],
+        [(_url, mode) => (mode === 'append' ? never() : Promise.resolve())],
+        [async () => {}, never],
+    ]) {
+        const { calls, errors, mpvProcess, probe, setQueue } = loadSetQueue(load, seek);
+        const coordinator = createMpvQueueSyncCoordinator();
+        let result;
+        coordinator.markReady(async () => {
+            result = await setQueue('a', 'b', false, 42);
+            return result === 'loaded';
+        });
+        await new Promise(setImmediate);
+        probe.endProcess();
+        mpvProcess.emit('exit');
+        coordinator.reset();
+        assert.equal(await coordinator.markReady(async () => true), true);
+        assert.equal(result, 'not-loaded');
+        assert.ok(!calls.includes('play'));
+        assert.deepEqual(errors, []);
+        assert.equal(probe.suppressed(), true, 'events stay suppressed until mpv is recreated');
+        assert.equal(mpvProcess.listenerCount('exit'), 0);
+    }
 });

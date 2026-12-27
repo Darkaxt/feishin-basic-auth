@@ -1,6 +1,7 @@
 import { ipcRenderer } from 'electron';
 
 import { PlayerData } from '/@/shared/types/domain-types';
+import { MpvSetQueueResult } from '/@/shared/utils/mpv-queue-sync';
 
 const initialize = (data: { extraParameters?: string[]; properties?: Record<string, any> }) => {
     return ipcRenderer.invoke('player-initialize', data);
@@ -62,7 +63,12 @@ const seekTo = (seconds: number) => {
     ipcRenderer.send('player-seek-to', seconds);
 };
 
-const setQueue = (current?: string, next?: string, pause?: boolean, startTime?: number) => {
+const setQueue = (
+    current?: string,
+    next?: string,
+    pause?: boolean,
+    startTime?: number,
+): Promise<MpvSetQueueResult> => {
     return ipcRenderer.invoke('player-set-queue', current, next, pause, startTime);
 };
 

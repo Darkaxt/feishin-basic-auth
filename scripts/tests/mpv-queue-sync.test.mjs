@@ -44,6 +44,29 @@ test('the latest pre-initialization queue request wins', async () => {
     assert.deepEqual(calls, ['latest']);
 });
 
+test('a queued sync for a replaced mpv instance is dropped', async () => {
+    const calls = [];
+    const coordinator = queueSync.createMpvQueueSyncCoordinator();
+    let release;
+    coordinator.markReady(
+        () =>
+            new Promise((resolve) => {
+                release = resolve;
+            }),
+    );
+    const stale = coordinator.request(async () => calls.push('stale'));
+    await new Promise(setImmediate);
+    coordinator.reset();
+    const recovery = coordinator.markReady(async () => {
+        calls.push('recovery');
+        return true;
+    });
+    release(false);
+    assert.equal(await stale, false);
+    assert.equal(await recovery, true);
+    assert.deepEqual(calls, ['recovery']);
+});
+
 test('a current track is enough to populate mpv without a next track', () => {
     assert.deepEqual(
         queueSync.createMpvQueuePlan({

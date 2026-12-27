@@ -12,7 +12,12 @@ export interface MpvQueuePlanInput {
     startTime?: number;
 }
 
-type QueueSync = () => Promise<boolean>;
+// 'load-failed': mpv could not load the current song and nothing newer replaced the request.
+// 'not-loaded': superseded by a newer request, or mpv is not running.
+export type MpvSetQueueResult = 'load-failed' | 'loaded' | 'not-loaded';
+
+// `isLatest` is false once a newer sync was requested or the mpv instance was reset.
+type QueueSync = (isLatest: () => boolean) => Promise<boolean>;
 
 export const createMpvQueuePlan = (input: MpvQueuePlanInput): MpvQueuePlan | undefined => {
     if (!input.currentUrl) {
@@ -31,9 +36,15 @@ export const createMpvQueueSyncCoordinator = () => {
     let isReady = false;
     let pendingSync: QueueSync | undefined;
     let syncChain = Promise.resolve(false);
+    let latestSync = 0;
+    let instance = 0;
 
     const run = (sync: QueueSync) => {
-        syncChain = syncChain.then(sync, sync);
+        const syncId = ++latestSync;
+        const syncInstance = instance;
+        const start = () =>
+            syncInstance === instance ? sync(() => syncId === latestSync) : Promise.resolve(false);
+        syncChain = syncChain.then(start, start);
         return syncChain;
     };
 
@@ -55,6 +66,8 @@ export const createMpvQueueSyncCoordinator = () => {
         reset() {
             isReady = false;
             pendingSync = undefined;
+            latestSync += 1;
+            instance += 1;
         },
     };
 };

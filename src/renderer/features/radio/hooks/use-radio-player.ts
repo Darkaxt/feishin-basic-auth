@@ -4,7 +4,12 @@ import React, { useEffect } from 'react';
 import { createWithEqualityFn } from 'zustand/traditional';
 
 import { usePlayerEvents } from '/@/renderer/features/player/audio-player/hooks/use-player-events';
-import { usePlaybackType, usePlayerStoreBase, useSettingsStore } from '/@/renderer/store';
+import {
+    useMpvInitialized,
+    usePlaybackType,
+    usePlayerStoreBase,
+    useSettingsStore,
+} from '/@/renderer/store';
 import { logger } from '/@/renderer/utils/logger';
 import { PlayerStatus, PlayerType } from '/@/shared/types/types';
 
@@ -24,6 +29,7 @@ export interface RadioMetadata {
 interface RadioStore {
     actions: {
         clear: () => void;
+        fail: () => void;
         pause: () => void;
         play: (
             streamUrl?: string,
@@ -56,6 +62,13 @@ export const useRadioStore = createWithEqualityFn<RadioStore>((set) => ({
         clear: () => {
             logger.debug('Cleared radio state');
             set({ ...CLEARED_RADIO_STATE });
+        },
+        // The station could not be loaded into mpv, which no longer holds the song queue either.
+        // STOPPED makes the next play reload the current song at its saved position.
+        fail: () => {
+            logger.debug('Radio station failed to load');
+            set({ ...CLEARED_RADIO_STATE });
+            usePlayerStoreBase.getState().mediaStop({ reset: false });
         },
         pause: () => {
             logger.debug('Paused radio playback');
@@ -164,19 +177,31 @@ export const useRadioAudioInstance = () => {
     const isPlaying = useRadioStore((state) => state.isPlaying);
     const playbackType = usePlaybackType();
     const isUsingMpv = playbackType === PlayerType.LOCAL && mpvPlayer;
+    const isMpvInitialized = useMpvInitialized();
 
-    // Handle mpv playback
+    // Handle mpv playback. Waiting for mpv also reloads the station into a recreated instance
+    // (resume from sleep, mpv exit), which starts empty.
     useEffect(() => {
-        if (!isUsingMpv || !mpvPlayer) {
+        if (!isUsingMpv || !mpvPlayer || !isMpvInitialized) {
             return;
         }
 
-        if (currentStreamUrl) {
-            mpvPlayer.setQueue(currentStreamUrl, undefined, !isPlaying);
-        } else {
+        if (!currentStreamUrl) {
             mpvPlayer.pause();
+            return;
         }
-    }, [currentStreamUrl, isPlaying, isUsingMpv]);
+
+        let isStale = false;
+        mpvPlayer.setQueue(currentStreamUrl, undefined, !isPlaying).then((result) => {
+            if (result === 'load-failed' && !isStale) {
+                actions.fail();
+            }
+        });
+
+        return () => {
+            isStale = true;
+        };
+    }, [actions, currentStreamUrl, isMpvInitialized, isPlaying, isUsingMpv]);
 
     usePlayerEvents(
         {
