@@ -54,8 +54,8 @@ test('a queued sync for a replaced mpv instance is dropped', async () => {
                 release = resolve;
             }),
     );
-    const stale = coordinator.request(async () => calls.push('stale'));
     await new Promise(setImmediate);
+    const stale = coordinator.request(async () => calls.push('stale'));
     coordinator.reset();
     const recovery = coordinator.markReady(async () => {
         calls.push('recovery');

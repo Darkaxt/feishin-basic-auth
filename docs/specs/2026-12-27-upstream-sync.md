@@ -9,7 +9,7 @@ Authority: the weekly Reframe task `feishin-upstream-sync-release-weekly` and th
 - R3: Combine #2642 with the fork's `player-set-queue` (result, restored position, paused resume):
   - a failed load of the current song stops the renderer and does not advance the queue; the next play reloads the track, from its saved position, also in shuffled order;
   - the failure is the result of the set-queue call, and only the request that is still current stops the player: moving to another track, starting radio or an mpv restart supersedes it;
-  - a superseded request performs no further mpv step and is not reported as loaded or failed;
+  - a superseded request performs no further mpv step, is not sent at all when it is overtaken while queued or while its stream URL resolves, and is not reported as loaded or failed;
   - any queue step (load, append, seek) cut off by mpv exiting or being restarted returns, so the serialized queue sync cannot block recovery; syncs queued for the old instance are dropped;
   - a pause that arrives while a song loads is honored when the load finishes;
   - a station that fails to load clears radio and stops the shared player without resetting the song; an active station is reloaded into a recreated mpv;

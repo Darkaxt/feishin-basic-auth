@@ -156,7 +156,7 @@ export const MpvPlayerEngine = (props: MpvPlayerEngineProps) => {
 
             const recoveryPosition = recoveryPositionRef.current;
             const pendingLocalSeek = playerHandoff.pendingLocalSeek;
-            const queuePopulated = await queueSyncCoordinator.markReady((isLatest) =>
+            await queueSyncCoordinator.markReady((isLatest) =>
                 replaceMpvQueue(transcode, isLatest, {
                     isPlaying: recoveryPosition?.isPlaying,
                     startTime: recoveryPosition
@@ -169,10 +169,10 @@ export const MpvPlayerEngine = (props: MpvPlayerEngineProps) => {
                         : normalizePlaybackStartTime(pendingLocalSeek),
                 }),
             );
-            if (queuePopulated && pendingLocalSeek > 0) {
-                playerHandoff.pendingLocalSeek = -1;
-            }
+            // A cancelled start leaves the handoff position to the next one. Otherwise it is spent,
+            // even if another track replaced this load: it must not seek a later song.
             if (!isCancelled) {
+                playerHandoff.pendingLocalSeek = -1;
                 recoveryPositionRef.current = null;
                 setMpvInitialized(true);
             }
@@ -453,8 +453,9 @@ async function replaceMpvQueue(
         startTime: options?.startTime,
     });
 
-    // A station may also have started while the stream URLs were resolved.
-    if (!plan || !mpvPlayer || useRadioStore.getState().currentStreamUrl) {
+    // While the stream URLs were resolved, a newer sync, a new mpv instance or a station may have
+    // taken over; sending this one now would replace it.
+    if (!plan || !mpvPlayer || !isLatest() || useRadioStore.getState().currentStreamUrl) {
         return false;
     }
 
@@ -471,5 +472,5 @@ async function replaceMpvQueue(
         usePlayerStore.getState().mediaStop({ reset: false });
     }
 
-    return result === 'loaded';
+    return result === 'loaded' && isLatest();
 }

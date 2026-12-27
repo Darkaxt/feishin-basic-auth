@@ -1525,11 +1525,7 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
                     eventEmitter.emit('PLAYER_SEEK_TO_TIMESTAMP', { timestamp: newTimestamp });
                 },
                 mediaSkipForward: (offset?: number) => {
-                    const state = get();
-                    const queue = state.getQueue();
-                    const index = state.player.index;
-                    const currentTrack = queue.items[index];
-                    const duration = currentTrack?.duration;
+                    const duration = get().getCurrentSong()?.duration;
                     const offsetFromSettings =
                         useSettingsStore.getState().general.skipButtons.skipForwardSeconds;
                     const timeToSkip = offset ?? offsetFromSettings ?? 5;

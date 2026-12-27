@@ -42,8 +42,7 @@ test('skip forward caps the seek in seconds while keeping the timestamp store sy
                 },
             },
             get: () => ({
-                getQueue: () => ({ items: [{ duration: 100000 }] }),
-                player: { index: 0 },
+                getCurrentSong: () => ({ duration: 100000 }),
             }),
             setTimestampStore: (value) => {
                 stored = value;
@@ -292,55 +291,57 @@ test('stop and play identify the current song in shuffled order', () => {
     assert.deepEqual(events, [current._uniqueId, current._uniqueId]);
 });
 
+function loadMpvEngine(queueSync, { getSongUrl, playerState, radioUrl, setQueue }) {
+    return loadSource(
+        'src/renderer/features/player/audio-player/engine/mpv-player-engine.tsx',
+        {
+            './player-handoff': {},
+            '/@/renderer/events/event-emitter': {},
+            '/@/renderer/features/player/audio-player/hooks/use-player-events': {},
+            '/@/renderer/features/player/audio-player/hooks/use-stream-url': { getSongUrl },
+            '/@/renderer/features/radio/hooks/use-radio-player': {
+                useRadioStore: { getState: () => ({ currentStreamUrl: radioUrl() }) },
+            },
+            '/@/renderer/features/settings/components/playback/mpv-properties': {},
+            '/@/renderer/store': { usePlayerStore: { getState: playerState } },
+            '/@/renderer/store/full-screen-player.store': {},
+            '/@/renderer/utils/logger': {},
+            '/@/shared/types/types': { PlayerStatus: { PLAYING: 'playing' } },
+            '/@/shared/utils/lidaclips': {},
+            '/@/shared/utils/mpv-queue-sync': queueSync,
+            '/@/shared/utils/playback-restore': {},
+            'is-electron': () => true,
+            react: {},
+            'react/jsx-runtime': {},
+        },
+        { window: { api: { mpvPlayer: { setQueue } } } },
+        'export { replaceMpvQueue };',
+    );
+}
+
 test('a failed load stops playback only while it is still the current request', async () => {
     const queueSync = await import('../../src/shared/utils/mpv-queue-sync.ts');
-    for (const movedOn of [null, 'next', 'radio', 'reset']) {
+    for (const [movedOn, outcome] of [
+        [null, 'load-failed'],
+        ['next', 'load-failed'],
+        ['next', 'loaded'],
+        ['radio', 'load-failed'],
+        ['reset', 'load-failed'],
+        ['reset', 'loaded'],
+    ]) {
         const settle = [];
         const stops = [];
         let radioUrl = null;
         let currentSong = { _uniqueId: 'a', id: 'a' };
-        const { replaceMpvQueue } = loadSource(
-            'src/renderer/features/player/audio-player/engine/mpv-player-engine.tsx',
-            {
-                './player-handoff': {},
-                '/@/renderer/events/event-emitter': {},
-                '/@/renderer/features/player/audio-player/hooks/use-player-events': {},
-                '/@/renderer/features/player/audio-player/hooks/use-stream-url': {
-                    getSongUrl: async (song) => song.id,
-                },
-                '/@/renderer/features/radio/hooks/use-radio-player': {
-                    useRadioStore: { getState: () => ({ currentStreamUrl: radioUrl }) },
-                },
-                '/@/renderer/features/settings/components/playback/mpv-properties': {},
-                '/@/renderer/store': {
-                    usePlayerStore: {
-                        getState: () => ({
-                            getPlayerData: () => ({ currentSong, status: 'playing' }),
-                            mediaStop: (options) => stops.push({ ...options }),
-                        }),
-                    },
-                },
-                '/@/renderer/store/full-screen-player.store': {},
-                '/@/renderer/utils/logger': {},
-                '/@/shared/types/types': { PlayerStatus: { PLAYING: 'playing' } },
-                '/@/shared/utils/lidaclips': {},
-                '/@/shared/utils/mpv-queue-sync': queueSync,
-                '/@/shared/utils/playback-restore': {},
-                'is-electron': () => true,
-                react: {},
-                'react/jsx-runtime': {},
-            },
-            {
-                window: {
-                    api: {
-                        mpvPlayer: {
-                            setQueue: () => new Promise((resolve) => settle.push(resolve)),
-                        },
-                    },
-                },
-            },
-            'export { replaceMpvQueue };',
-        );
+        const { replaceMpvQueue } = loadMpvEngine(queueSync, {
+            getSongUrl: async (song) => song.id,
+            playerState: () => ({
+                getPlayerData: () => ({ currentSong, status: 'playing' }),
+                mediaStop: (options) => stops.push({ ...options }),
+            }),
+            radioUrl: () => radioUrl,
+            setQueue: () => new Promise((resolve) => settle.push(resolve)),
+        });
         const coordinator = queueSync.createMpvQueueSyncCoordinator();
         const sync = (isLatest) => replaceMpvQueue({}, isLatest);
         const first = coordinator.markReady(sync);
@@ -352,13 +353,56 @@ test('a failed load stops playback only while it is still the current request', 
         }
         if (movedOn === 'radio') radioUrl = 'station';
         if (movedOn === 'reset') coordinator.reset();
-        settle[0]('load-failed');
-        assert.equal(await first, false);
+        settle[0](outcome);
+        assert.equal(await first, false, `${movedOn} ${outcome}`);
         assert.deepEqual(stops, movedOn ? [] : [{ reset: false }], `moved on: ${movedOn}`);
         if (second) {
             await new Promise(setImmediate);
             settle[1]('loaded');
             assert.equal(await second, true);
+        }
+    }
+});
+
+test('a sync overtaken while its stream URL resolves never reaches mpv', async () => {
+    const queueSync = await import('../../src/shared/utils/mpv-queue-sync.ts');
+    for (const movedOn of ['next', 'radio', 'reset']) {
+        const urls = [];
+        const loads = [];
+        let radioUrl = null;
+        let currentSong = { _uniqueId: 'a', id: 'a' };
+        const { replaceMpvQueue } = loadMpvEngine(queueSync, {
+            getSongUrl: () => new Promise((resolve) => urls.push(resolve)),
+            playerState: () => ({
+                getPlayerData: () => ({ currentSong, status: 'playing' }),
+            }),
+            radioUrl: () => radioUrl,
+            setQueue: async (url) => {
+                loads.push(url);
+                return 'loaded';
+            },
+        });
+        const coordinator = queueSync.createMpvQueueSyncCoordinator();
+        const sync = (isLatest) => replaceMpvQueue({}, isLatest);
+        const first = coordinator.markReady(sync);
+        await new Promise(setImmediate);
+        let second;
+        if (movedOn === 'radio') radioUrl = 'station';
+        else {
+            currentSong = { _uniqueId: 'b', id: 'b' };
+            if (movedOn === 'reset') {
+                coordinator.reset();
+                second = coordinator.markReady(sync);
+            } else second = coordinator.request(sync);
+        }
+        urls[0]('a');
+        assert.equal(await first, false, movedOn);
+        await new Promise(setImmediate);
+        assert.deepEqual(loads, [], movedOn);
+        if (second) {
+            urls[1]('b');
+            assert.equal(await second, true);
+            assert.deepEqual(loads, ['b']);
         }
     }
 });

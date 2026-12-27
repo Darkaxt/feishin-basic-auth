@@ -37,13 +37,11 @@ export const createMpvQueueSyncCoordinator = () => {
     let pendingSync: QueueSync | undefined;
     let syncChain = Promise.resolve(false);
     let latestSync = 0;
-    let instance = 0;
 
     const run = (sync: QueueSync) => {
         const syncId = ++latestSync;
-        const syncInstance = instance;
-        const start = () =>
-            syncInstance === instance ? sync(() => syncId === latestSync) : Promise.resolve(false);
+        const isLatest = () => syncId === latestSync;
+        const start = () => (isLatest() ? sync(isLatest) : Promise.resolve(false));
         syncChain = syncChain.then(start, start);
         return syncChain;
     };
@@ -67,7 +65,6 @@ export const createMpvQueueSyncCoordinator = () => {
             isReady = false;
             pendingSync = undefined;
             latestSync += 1;
-            instance += 1;
         },
     };
 };
